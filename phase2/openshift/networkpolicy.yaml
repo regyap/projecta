@@ -7,7 +7,10 @@ spec:
   policyTypes: [Ingress]
   ingress:
   - from:
+    # OVN-Kubernetes (ROSA) labels the router namespace with this key.
+    # The legacy network.openshift.io/policy-group=ingress label does not match on ROSA,
+    # which made the Route return "Application is not available".
     - namespaceSelector:
-        matchLabels: {network.openshift.io/policy-group: ingress}
+        matchLabels: {policy-group.network.openshift.io/ingress: ""}
     ports:
     - {protocol: TCP, port: 8080}

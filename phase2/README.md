@@ -17,9 +17,16 @@ rosa login --use-auth-code
 .\scripts\04-watch-cluster.ps1
 .\scripts\05-create-admin.ps1
 # Run the oc login command printed above and wait for login to succeed.
-.\scripts\06-deploy-app.ps1
-.\scripts\07-verify.ps1
+.\scripts\06-deploy-app.ps1   # builds phase2/app on the cluster, deploys, waits for rollout
+.\scripts\07-verify.ps1       # checks replicas + HTTPS /readyz /healthz / via the Route
+# If anything fails:
+.\scripts\08-diagnose.ps1     # read-only dump: builds, pods, events, route, network policy
 ```
+
+`06-deploy-app.ps1` is idempotent (safe to re-run). By default it builds `app/` with an
+OpenShift BuildConfig into the internal registry, so no external registry or pull secret
+is needed. To deploy a prebuilt image instead: `.\scripts\06-deploy-app.ps1 -Image <ref>`
+or set `$ApplicationImage` in the config.
 
 Cleanup:
 ```powershell

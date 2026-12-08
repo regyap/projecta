@@ -7,6 +7,7 @@ $AccountRolesPrefix = "ManagedOpenShift"
 $OperatorRolesPrefix = "rosa-gitlab-dev"
 $OidcConfigId = "REPLACE_OIDC_CONFIG_ID"
 $AdminUser = "cluster-admin"
-$ApplicationImage = "quay.io/openshift/origin-hello-openshift:latest"
+# Leave blank to build phase2/app on the cluster (recommended). Set a registry image to skip the build.
+$ApplicationImage = ""
 $ProjectName = "gitlab-platform"
 $ApplicationName = "webhook-dashboard"

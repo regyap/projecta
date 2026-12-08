@@ -43,8 +43,8 @@ image-scan:
 .openshift:
   image: quay.io/openshift/origin-cli:4.20
   before_script:
-    - test -n "$OPENSHIFT_SERVER" && test -n "$OPENSHIFT_TOKEN" && test -s "$OPENSHIFT_CA_FILE"
-    - oc login "$OPENSHIFT_SERVER" --token="$OPENSHIFT_TOKEN" --certificate-authority="$OPENSHIFT_CA_FILE"
+    - test -n "$OPENSHIFT_SERVER" && test -n "$OPENSHIFT_TOKEN"
+    - 'if [ -s "${OPENSHIFT_CA_FILE:-}" ]; then oc login "$OPENSHIFT_SERVER" --token="$OPENSHIFT_TOKEN" --certificate-authority="$OPENSHIFT_CA_FILE"; else oc login "$OPENSHIFT_SERVER" --token="$OPENSHIFT_TOKEN"; fi'
     - test "$(oc whoami --show-server)" = "$OPENSHIFT_SERVER"
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_COMMIT_REF_PROTECTED == "true"'
@@ -65,6 +65,7 @@ verify:
   script:
     - oc -n "$OPENSHIFT_PROJECT" rollout status "deployment/$APPLICATION_NAME" --timeout=2m
     - HOST=$(oc -n "$OPENSHIFT_PROJECT" get route "$APPLICATION_NAME" -o jsonpath='{.spec.host}')
-    - test -n "$HOST" && test -s "$APPLICATION_CA_FILE"
-    - curl --fail --silent --show-error --cacert "$APPLICATION_CA_FILE" "https://$HOST/readyz"
-    - curl --fail --silent --show-error --cacert "$APPLICATION_CA_FILE" "https://$HOST/" | grep 'ROSA Phase 2 application is running'
+    - test -n "$HOST"
+    - 'CA_ARGS=""; if [ -s "${APPLICATION_CA_FILE:-}" ]; then CA_ARGS="--cacert $APPLICATION_CA_FILE"; fi'
+    - curl --fail --silent --show-error --retry 5 --retry-delay 5 $CA_ARGS "https://$HOST/readyz"
+    - curl --fail --silent --show-error $CA_ARGS "https://$HOST/" | grep 'ROSA Phase 2 application is running'

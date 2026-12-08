@@ -14,6 +14,20 @@ class ConfigurationTests(unittest.TestCase):
         self.assertFalse(container['securityContext']['allowPrivilegeEscalation'])
         self.assertEqual(container['volumeMounts'][0]['mountPath'],'/tmp')
 
+    def test_router_networkpolicy_matches_rosa_ovn_label(self):
+        policy=yaml.safe_load((ROOT/'phase2/openshift/networkpolicy.yaml').read_text())
+        selector=policy['spec']['ingress'][0]['from'][0]['namespaceSelector']['matchLabels']
+        self.assertEqual(selector,{'policy-group.network.openshift.io/ingress':''})
+        self.assertEqual(policy['spec']['ingress'][0]['ports'][0]['port'],8080)
+
+    def test_cluster_build_outputs_to_imagestream(self):
+        bc=yaml.safe_load((ROOT/'phase2/openshift/buildconfig.yaml').read_text())['spec']
+        stream=yaml.safe_load((ROOT/'phase2/openshift/imagestream.yaml').read_text())
+        self.assertEqual(bc['source']['type'],'Binary')
+        self.assertEqual(bc['strategy']['dockerStrategy']['dockerfilePath'],'Containerfile')
+        self.assertTrue((ROOT/'phase2/app/Containerfile').exists())
+        self.assertEqual(bc['output']['to']['name'],stream['metadata']['name']+':latest')
+
     def test_deployer_cannot_create_or_read_secrets(self):
         role=list(yaml.safe_load_all((ROOT/'gitlab/deployer-rbac.yaml').read_text()))[1]
         for rule in role['rules']:
