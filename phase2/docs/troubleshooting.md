@@ -11,3 +11,12 @@
 - Inspect actual routes with `aws ec2 describe-route-tables --region ap-southeast-1 --filters "Name=vpc-id,Values=<actual-vpc-id>"`. Account for any manually managed networking.
 - Use `rosa describe cluster -c <name> --debug` for cluster creation failures.
 
+
+## Application deploy (06/07)
+
+- **Route shows "Application is not available"** but pods are Ready: the NetworkPolicy must select the router namespace with `policy-group.network.openshift.io/ingress: ""` (OVN-Kubernetes on ROSA). The legacy `network.openshift.io/policy-group: ingress` label does not match. Fixed in `openshift/networkpolicy.yaml`; re-run `06-deploy-app.ps1`.
+- **06 crashed on re-run with a NativeCommandError** (Windows PowerShell 5.1): fixed; the script no longer redirects `oc` stderr under `ErrorActionPreference=Stop`.
+- **Verify fails on `/` body**: the old config deployed the `origin-hello-openshift` placeholder instead of the app. 06 now ignores that placeholder and builds `app/` on the cluster.
+- **Build fails pulling the base image or pip packages**: worker nodes need egress (NAT). Check `oc logs bc/webhook-dashboard -n gitlab-platform`.
+- **ImagePullBackOff with a GitLab registry image**: create a pull Secret from a `read_registry` deploy token and run `oc secrets link default <secret> --for=pull -n gitlab-platform`.
+- **07 TLS error on Windows PowerShell 5.1**: 07 now enables TLS 1.2 before calling the Route.
