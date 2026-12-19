@@ -9,7 +9,7 @@ if (Get-Command rosa -ErrorAction SilentlyContinue) { rosa describe cluster --cl
 oc get nodes -o wide
 Write-Host "===== Workload in $ProjectName =====" -ForegroundColor Cyan
 oc get all -n $ProjectName
-oc get hpa,networkpolicy -n $ProjectName
+oc get 'hpa,networkpolicy' -n $ProjectName
 
 $failed = $false
 $ready = & oc get deployment $ApplicationName -n $ProjectName -o 'jsonpath={.status.readyReplicas}/{.spec.replicas}'

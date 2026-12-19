@@ -15,7 +15,7 @@ if ($pod) {
     Section "Pod logs";            oc logs $pod -n $ProjectName --tail=40
 }
 Section "Route / Service / Endpoints"
-oc get route,svc,endpoints -n $ProjectName
+oc get 'route,svc,endpoints' -n $ProjectName
 Section "NetworkPolicy";     oc get networkpolicy -n $ProjectName -o yaml | Select-String -Pattern 'name:|policy-group'
 Section "Router namespace labels"; oc get namespace openshift-ingress --show-labels
 Section "Recent events";     oc get events -n $ProjectName --sort-by=.lastTimestamp | Select-Object -Last 25

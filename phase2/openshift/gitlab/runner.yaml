@@ -1,0 +1,29 @@
+# One GitLab Runner managed by the GitLab Runner Operator. Rendered by scripts/15-bootstrap-gitlab.ps1.
+# Two instances: rosa-general (untagged, unprivileged jobs) or rosa-deploy (protected branches only,
+# job pods run as the rosa-deployer service account that may build and deploy the app).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: __RUNNER_NAME__-config
+data:
+  config.toml: |
+    [[runners]]
+      [runners.kubernetes]
+        namespace = "__RUNNER_NAMESPACE__"
+        service_account = "__JOB_SERVICE_ACCOUNT__"
+        cpu_request = "100m"
+        memory_request = "256Mi"
+        memory_limit = "2Gi"
+        helper_memory_limit = "256Mi"
+---
+apiVersion: apps.gitlab.com/v1beta2
+kind: Runner
+metadata:
+  name: __RUNNER_NAME__
+spec:
+  gitlabUrl: https://__GITLAB_HOST__
+  token: __RUNNER_NAME__-token
+  buildImage: registry.access.redhat.com/ubi9/ubi-minimal:latest
+  concurrent: 4
+  config: __RUNNER_NAME__-config
+  __CA_LINE__
