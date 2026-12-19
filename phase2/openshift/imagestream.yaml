@@ -1,0 +1,7 @@
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: __APPLICATION_NAME__
+  labels: {app: __APPLICATION_NAME__}
+spec:
+  lookupPolicy: {local: true}

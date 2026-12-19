@@ -1,5 +1,10 @@
 # Developer push, GitLab, identity and deployment
 
+> **GitLab on the ROSA cluster itself** is automated by `phase2/scripts/10-16` (see `phase2/README.md`).
+> That path uses in-cluster runners: CI authenticates with the `rosa-deployer` service account
+> (`in-cluster-runner-rbac.yaml`) instead of `OPENSHIFT_TOKEN`, and images are built by an OpenShift
+> BuildConfig instead of BuildKit. The notes below still apply to an external/self-managed GitLab.
+
 GitHub remains the review/source location for this change. Import or mirror the
 whole repository into your GitLab project to run the root `.gitlab-ci.yml`.
 Do not mirror secrets. Developers push feature branches to GitLab from their IDE;

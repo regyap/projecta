@@ -1,0 +1,24 @@
+# Builds phase2/app on the cluster (binary upload from scripts/06-deploy-app.ps1)
+# and pushes to the internal registry, so no external registry or pull secret is needed.
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata:
+  name: __APPLICATION_NAME__
+  labels: {app: __APPLICATION_NAME__}
+spec:
+  runPolicy: Serial
+  successfulBuildsHistoryLimit: 3
+  failedBuildsHistoryLimit: 3
+  source:
+    type: Binary
+  strategy:
+    type: Docker
+    dockerStrategy:
+      dockerfilePath: Containerfile
+  output:
+    to:
+      kind: ImageStreamTag
+      name: __APPLICATION_NAME__:latest
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {memory: 1Gi}

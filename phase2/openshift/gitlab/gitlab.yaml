@@ -1,0 +1,58 @@
+# GitLab instance for the GitLab Operator, exposed through OpenShift Routes.
+# Rendered by scripts/13-deploy-gitlab.ps1 (placeholders: __CHART_VERSION__, __APPS_DOMAIN__, __ADMIN_EMAIL__).
+# Lab sizing: single replicas, bundled PostgreSQL/Redis/MinIO. Not a production layout.
+apiVersion: apps.gitlab.com/v1beta1
+kind: GitLab
+metadata:
+  name: gitlab
+spec:
+  chart:
+    version: "__CHART_VERSION__"
+    values:
+      global:
+        edition: ce
+        hosts:
+          # gitlab.<apps domain>, registry.<apps domain>, minio.<apps domain> are covered by the
+          # router's *.apps wildcard DNS and certificate.
+          domain: __APPS_DOMAIN__
+          https: true
+        ingress:
+          enabled: true
+          # Unset ingressClassName so the OpenShift Router turns each Ingress into a Route.
+          class: none
+          configureCertmanager: false
+          # No TLS secret on the Ingress: the edge Route then uses the router's default certificate.
+          tls:
+            enabled: false
+          annotations:
+            route.openshift.io/termination: "edge"
+            haproxy.router.openshift.io/timeout: 600s
+        gatewayApi:
+          enabled: false
+      certmanager-issuer:
+        email: __ADMIN_EMAIL__
+      # Routes replace the bundled NGINX controller. Routes cannot carry SSH, so Git uses HTTPS only.
+      nginx-ingress:
+        enabled: false
+      prometheus:
+        install: false
+      gitlab-runner:
+        install: false
+      registry:
+        hpa:
+          minReplicas: 1
+          maxReplicas: 2
+      gitlab:
+        gitlab-shell:
+          enabled: false
+        gitlab-exporter:
+          enabled: false
+        webservice:
+          minReplicas: 1
+          maxReplicas: 2
+        sidekiq:
+          minReplicas: 1
+          maxReplicas: 1
+        kas:
+          minReplicas: 1
+          maxReplicas: 1

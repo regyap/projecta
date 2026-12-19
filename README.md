@@ -20,3 +20,4 @@ code from pending integrations and explains the existing webhook prototype's lim
 - [GitLab and LDAP setup](gitlab/README.md)
 - [Ansible baseline](ansible/README.md)
 - [Optional media worker](services/media/README.md)
+- [Phase 2: ROSA cluster, sample app and GitLab on OpenShift](phase2/README.md)

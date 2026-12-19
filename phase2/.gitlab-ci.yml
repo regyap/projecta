@@ -1,14 +1,30 @@
+# Pipeline for GitLab running on the same ROSA cluster (phase2/scripts/10-16).
+# Runners (registered by 15-bootstrap-gitlab.ps1):
+#   rosa-general  untagged jobs (tests/scans), no cluster rights
+#   rosa-deploy   protected default branch only; job pods run as gitlab-runner/rosa-deployer,
+#                 which may start the app BuildConfig and patch the named app objects only.
+# Images are built by OpenShift (BuildConfig) instead of a privileged/rootless BuildKit container,
+# because job pods run under the restricted-v2 SCC with a random UID.
 stages: [test, build, scan, deploy, verify]
 variables:
-  IMAGE_TAG: "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA"
   OPENSHIFT_PROJECT: gitlab-platform
   APPLICATION_NAME: webhook-dashboard
+  # oc client shipped with the cluster itself (always matches the cluster version).
+  OC_IMAGE: image-registry.openshift-image-registry.svc:5000/openshift/cli:latest
+  # Job pods run with a random UID; keep tool caches in writable paths.
+  HOME: /tmp
+  TRIVY_CACHE_DIR: /tmp/trivy-cache
+  # Set to "true" as a CI/CD variable to gate only findings that have a fix (lab use).
+  TRIVY_IGNORE_UNFIXED: "false"
+
 unit-tests:
   stage: test
   image: python:3.13-slim
   script:
-    - pip install -r phase2/app/requirements.txt boto3 PyYAML
-    - python -m unittest discover -s tests -p 'test_*.py' -v
+    - python -m venv /tmp/venv
+    - /tmp/venv/bin/pip install --quiet -r phase2/app/requirements.txt boto3 PyYAML
+    - /tmp/venv/bin/python -m unittest discover -s tests -p 'test_*.py' -v
+
 source-scan:
   stage: test
   image:
@@ -16,55 +32,77 @@ source-scan:
     entrypoint: ['']
   script:
     - trivy fs --scanners vuln,secret --severity HIGH,CRITICAL --exit-code 1 .
-build:
-  stage: build
-  image:
-    name: moby/buildkit:v0.33.0-rootless
-    entrypoint: ['']
-  variables:
-    BUILDKITD_FLAGS: --oci-worker-no-process-sandbox
+
+.rosa:
+  image: $OC_IMAGE
+  tags: [rosa-deploy]
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_COMMIT_REF_PROTECTED == "true"'
   before_script:
-    - mkdir -p ~/.docker
-    - 'printf ''{"auths":{"%s":{"auth":"%s"}}}'' "$CI_REGISTRY" "$(printf ''%s:%s'' "$CI_REGISTRY_USER" "$CI_REGISTRY_PASSWORD" | base64 | tr -d ''\n'')" > ~/.docker/config.json'
+    # In-cluster runner: oc uses the pod's service account automatically.
+    # External runner: set OPENSHIFT_SERVER + OPENSHIFT_TOKEN (and optionally OPENSHIFT_CA_FILE).
+    - 'if [ -n "${OPENSHIFT_SERVER:-}" ] && [ -n "${OPENSHIFT_TOKEN:-}" ]; then if [ -s "${OPENSHIFT_CA_FILE:-}" ]; then oc login "$OPENSHIFT_SERVER" --token="$OPENSHIFT_TOKEN" --certificate-authority="$OPENSHIFT_CA_FILE"; else oc login "$OPENSHIFT_SERVER" --token="$OPENSHIFT_TOKEN"; fi; fi'
+    - oc whoami
+
+build:
+  extends: .rosa
+  stage: build
+  resource_group: rosa-build
   script:
-    - buildctl-daemonless.sh build --frontend dockerfile.v0 --local context=phase2/app --local dockerfile=phase2/app --opt filename=Containerfile --output type=image,name=$IMAGE_TAG,push=true
-  after_script:
-    - rm -f ~/.docker/config.json
+    - BUILD=$(oc -n "$OPENSHIFT_PROJECT" start-build "$APPLICATION_NAME" --from-dir=phase2/app -o name)
+    - echo "Started $BUILD"
+    - oc -n "$OPENSHIFT_PROJECT" logs -f "$BUILD" || true
+    - for i in $(seq 1 90); do PHASE=$(oc -n "$OPENSHIFT_PROJECT" get "$BUILD" -o jsonpath='{.status.phase}'); case "$PHASE" in Complete|Failed|Error|Cancelled) break;; esac; sleep 10; done
+    - echo "Build phase is $PHASE"
+    - test "$PHASE" = Complete
+    - DIGEST=$(oc -n "$OPENSHIFT_PROJECT" get "$BUILD" -o jsonpath='{.status.output.to.imageDigest}')
+    - test -n "$DIGEST"
+    - echo "IMAGE_REF=image-registry.openshift-image-registry.svc:5000/$OPENSHIFT_PROJECT/$APPLICATION_NAME@$DIGEST" | tee build.env
+  artifacts:
+    reports:
+      dotenv: build.env
+
 image-scan:
+  extends: .rosa
   stage: scan
+  needs: [build]
   image:
     name: aquasec/trivy:0.74.0
     entrypoint: ['']
-  variables:
-    TRIVY_USERNAME: "$CI_REGISTRY_USER"
-    TRIVY_PASSWORD: "$CI_REGISTRY_PASSWORD"
+  before_script: []
   script:
-    - trivy image --severity HIGH,CRITICAL --exit-code 1 "$IMAGE_TAG"
-.openshift:
-  image: quay.io/openshift/origin-cli:4.20
-  before_script:
-    - test -n "$OPENSHIFT_SERVER" && test -n "$OPENSHIFT_TOKEN" && test -s "$OPENSHIFT_CA_FILE"
-    - oc login "$OPENSHIFT_SERVER" --token="$OPENSHIFT_TOKEN" --certificate-authority="$OPENSHIFT_CA_FILE"
-    - test "$(oc whoami --show-server)" = "$OPENSHIFT_SERVER"
-  rules:
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_COMMIT_REF_PROTECTED == "true"'
+    # Pull from the internal registry with the job's service-account token; trust public CAs + the service CA.
+    - SA=/var/run/secrets/kubernetes.io/serviceaccount
+    - cat /etc/ssl/certs/ca-certificates.crt "$SA/service-ca.crt" > /tmp/ca-bundle.crt
+    - export SSL_CERT_FILE=/tmp/ca-bundle.crt TRIVY_USERNAME=serviceaccount TRIVY_PASSWORD="$(cat $SA/token)"
+    - trivy image --severity HIGH,CRITICAL --exit-code 1 "$IMAGE_REF"
+
 deploy:
-  extends: .openshift
+  extends: .rosa
   stage: deploy
+  needs: [build, image-scan]
   resource_group: rosa-dev
   environment: {name: dev}
   when: manual
   allow_failure: false
   script:
-    - sed "s|__APPLICATION_IMAGE__|$IMAGE_TAG|g; s|__APPLICATION_NAME__|$APPLICATION_NAME|g" phase2/openshift/deployment.yaml | oc -n "$OPENSHIFT_PROJECT" apply -f -
+    - test -n "$IMAGE_REF"
+    - sed "s|__APPLICATION_IMAGE__|$IMAGE_REF|g; s|__APPLICATION_NAME__|$APPLICATION_NAME|g" phase2/openshift/deployment.yaml | oc -n "$OPENSHIFT_PROJECT" apply -f -
     - for f in service route hpa networkpolicy; do sed "s|__APPLICATION_NAME__|$APPLICATION_NAME|g" phase2/openshift/$f.yaml | oc -n "$OPENSHIFT_PROJECT" apply -f -; done
     - oc -n "$OPENSHIFT_PROJECT" rollout status "deployment/$APPLICATION_NAME" --timeout=5m
+    - echo "APP_HOST=$(oc -n "$OPENSHIFT_PROJECT" get route "$APPLICATION_NAME" -o jsonpath='{.spec.host}')" | tee deploy.env
+  artifacts:
+    reports:
+      dotenv: deploy.env
+
 verify:
-  extends: .openshift
   stage: verify
+  needs: [deploy]
+  image: curlimages/curl:8.11.1
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_COMMIT_REF_PROTECTED == "true"'
   script:
-    - oc -n "$OPENSHIFT_PROJECT" rollout status "deployment/$APPLICATION_NAME" --timeout=2m
-    - HOST=$(oc -n "$OPENSHIFT_PROJECT" get route "$APPLICATION_NAME" -o jsonpath='{.spec.host}')
-    - test -n "$HOST" && test -s "$APPLICATION_CA_FILE"
-    - curl --fail --silent --show-error --cacert "$APPLICATION_CA_FILE" "https://$HOST/readyz"
-    - curl --fail --silent --show-error --cacert "$APPLICATION_CA_FILE" "https://$HOST/" | grep 'ROSA Phase 2 application is running'
+    - test -n "$APP_HOST"
+    - 'CA_ARGS=""; if [ -s "${APPLICATION_CA_FILE:-}" ]; then CA_ARGS="--cacert $APPLICATION_CA_FILE"; fi'
+    - curl --fail --silent --show-error --retry 10 --retry-delay 6 --retry-all-errors $CA_ARGS "https://$APP_HOST/readyz"
+    - curl --fail --silent --show-error $CA_ARGS "https://$APP_HOST/" | grep 'ROSA Phase 2 application is running'
